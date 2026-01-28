@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Fall Detection Alert System</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+
+<style>
+body { margin:0; font-family:Arial; background:#f4f6fb; }
+.container { display:flex; height:100vh; }
+
+.sidebar {
+  width:240px;
+  background: linear-gradient(180deg,#1e40af,#2563eb);
+  color:white;
+  padding:20px;
+}
+
+.menu-item {
+  margin-top:25px;
+  padding:12px;
+  border-radius:6px;
+  cursor:pointer;
+  background:rgba(255,255,255,0.15);
+}
+.menu-item:hover { background:rgba(255,255,255,0.3); }
+
+.main { flex:1; padding:20px; }
+.card { background:white; padding:15px; border-radius:12px; margin-bottom:15px; }
+
+#map { height:420px; border-radius:12px; }
+
+.hidden { display:none; }
+
+.patient-grid {
+  display:grid;
+  grid-template-columns:repeat(2,1fr);
+  gap:15px;
+}
+
+.patient-card { border-left:6px solid green; cursor:pointer; }
+.patient-card.fall {
+  border-left:6px solid red;
+  box-shadow:0 0 12px rgba(255,0,0,0.6);
+}
+
+.status-safe { color:green; font-weight:bold; }
+.status-fall { color:red; font-weight:bold; }
+
+.map-fullscreen {
+  position:fixed;
+  inset:0;
+  background:white;
+  z-index:9999;
+  display:none;
+}
+.map-fullscreen.active { display:block; }
+#fullscreenMap { width:100%; height:100%; }
+
+.close-map {
+  position:absolute;
+  top:12px;
+  right:15px;
+  background:red;
+  color:white;
+  border:none;
+  padding:8px 12px;
+  cursor:pointer;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<div class="sidebar">
+  <h2>FALL DETECTION</h2>
+  <small>High Alert</small>
+  <div class="menu-item" onclick="showMap()">📍 Live Map</div>
+  <div class="menu-item" onclick="showProfile()">👤 Patient Profiles</div>
+</div>
+
+<div class="main">
+
+<div id="mapSection" class="card">
+  <h3>Live Map</h3>
+  <div id="map"></div>
+</div>
+
+<div id="profileSection" class="hidden">
+<div class="patient-grid">
+
+<div class="card patient-card fall" onclick="focusPatient(12.9716,77.5946)">
+<h4>Ramesh Kumar</h4>
+<p>Age: 72 | Male</p>
+<p>Condition: Parkinson’s, BP</p>
+<p>Blood: O+</p>
+<p>Device: ESP32-01</p>
+<p class="status-fall">⚠ Fall Detected</p>
+</div>
+
+<div class="card patient-card" onclick="focusPatient(12.9352,77.6245)">
+<h4>Savita Rao</h4>
+<p>Age: 68 | Female</p>
+<p>Condition: Arthritis</p>
+<p>Blood: A+</p>
+<p>Device: ESP32-02</p>
+<p class="status-safe">✔ Safe</p>
+</div>
+
+<div class="card patient-card" onclick="focusPatient(12.9981,77.5536)">
+<h4>Mahesh Patel</h4>
+<p>Age: 75 | Male</p>
+<p>Condition: Heart Issue</p>
+<p>Blood: B+</p>
+<p>Device: ESP32-03</p>
+<p class="status-safe">✔ Safe</p>
+</div>
+
+<div class="card patient-card" onclick="focusPatient(12.9141,77.6516)">
+<h4>Lakshmi Devi</h4>
+<p>Age: 70 | Female</p>
+<p>Condition: Diabetes</p>
+<p>Blood: AB+</p>
+<p>Device: ESP32-04</p>
+<p class="status-safe">✔ Safe</p>
+</div>
+
+<div class="card patient-card" onclick="focusPatient(13.0358,77.5970)">
+<h4>Anand Singh</h4>
+<p>Age: 73 | Male</p>
+<p>Condition: Stroke Recovery</p>
+<p>Blood: O−</p>
+<p>Device: ESP32-05</p>
+<p class="status-safe">✔ Safe</p>
+</div>
+
+</div>
+</div>
+
+</div>
+</div>
+
+<div id="mapOverlay" class="map-fullscreen">
+<button class="close-map" onclick="closeFullMap()">✕ Close</button>
+<div id="fullscreenMap"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<script>
+/* ===== MAP ===== */
+const map = L.map("map").setView([12.9716,77.5946],12);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png").addTo(map);
+
+/* ===== UA MARKERS ===== */
+const ua = [
+  [12.9716,77.5946,"Ramesh Kumar",true],
+  [12.9352,77.6245,"Savita Rao"],
+  [12.9981,77.5536,"Mahesh Patel"],
+  [12.9141,77.6516,"Lakshmi Devi"],
+  [13.0358,77.5970,"Anand Singh"]
+];
+
+ua.forEach(u=>{
+  L.circleMarker([u[0],u[1]],{
+    radius:8,
+    color:u[3]?"red":"green",
+    fillOpacity:0.9
+  }).addTo(map).bindPopup(u[2]);
+});
+
+/* ===== LIVE ESP MARKER ===== */
+let espMarker = null;
+
+/* ===== WEBSOCKET ===== */
+const socket = new WebSocket("ws://localhost:3000");
+
+socket.onmessage = e=>{
+  const d = JSON.parse(e.data);
+  if(!d.latitude || !d.longitude) return;
+
+  const lat = parseFloat(d.latitude);
+  const lng = parseFloat(d.longitude);
+
+  if(espMarker){
+    espMarker.setLatLng([lat,lng]);
+  } else {
+    espMarker = L.circleMarker([lat,lng],{
+      radius:14,
+      color:"orange",
+      fillOpacity:1
+    }).addTo(map).bindPopup("📡 Live ESP Location");
+  }
+
+  map.setView([lat,lng],16);
+};
+
+/* ===== UI ===== */
+function showMap(){
+  mapSection.classList.remove("hidden");
+  profileSection.classList.add("hidden");
+}
+function showProfile(){
+  mapSection.classList.add("hidden");
+  profileSection.classList.remove("hidden");
+}
+function focusPatient(lat,lng){
+  showMap();
+  map.setView([lat,lng],16);
+}
+
+/* ===== FULLSCREEN ===== */
+let fullMap=null;
+map.getContainer().addEventListener("click",()=>{
+  mapOverlay.classList.add("active");
+  if(!fullMap){
+    fullMap=L.map("fullscreenMap")
+      .setView(map.getCenter(),map.getZoom());
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png")
+      .addTo(fullMap);
+  }
+  setTimeout(()=>fullMap.invalidateSize(),200);
+});
+function closeFullMap(){
+  mapOverlay.classList.remove("active");
+}
+</script>
+
+</body>
+</html>
